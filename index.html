@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ToDoリスト</title>
-<link rel="manifest" href="manifest.json">
-<link rel="icon" type="image/png" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json?v=2">
+<link rel="icon" type="image/png" href="icon-192.png?v=2">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
 <meta name="theme-color" content="#143563">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,7 +18,16 @@
   .wrap { display:flex; flex-wrap:wrap; gap:16px; justify-content:center; align-items:stretch; width:100%; max-width:900px; margin:16px; }
   .card { background:#fff; border-radius:18px; box-shadow:0 6px 20px rgba(0,0,0,0.15); overflow:hidden; }
   .app { position:relative; display:flex; flex-direction:column; flex:1 1 400px; max-width:520px; }
-  .timer { display:flex; flex-direction:column; flex:1 1 280px; max-width:340px; text-align:center; }
+  .timer { display:flex; flex-direction:column; text-align:center; }
+  .side { display:flex; flex-direction:column; justify-content:space-between; gap:16px; flex:1 1 280px; max-width:340px; }
+  .clock { padding:14px 18px 16px; text-align:center; }
+  .clockhead { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#666; }
+  .seg { display:flex; padding:2px; background:#f2f2f2; border-radius:8px; }
+  .seg button { padding:5px 10px; font-size:12px; color:#555; background:none; border:none; border-radius:6px; cursor:pointer; }
+  .seg button.on { color:#fff; background:#143563; font-weight:bold; }
+  .clocktime { margin:2px 0 2px; font-size:clamp(30px, 9vw, 40px); font-weight:bold; letter-spacing:1px; font-variant-numeric:tabular-nums; }
+  .clocktime small { margin-right:6px; font-size:0.4em; font-weight:bold; color:#666; letter-spacing:0; }
+  .clockdate { margin-top:10px; font-size:14px; color:#666; }
   .head { background:#143563; color:#fff; padding:16px 18px; text-align:left; }
   .head h1 { margin:0; font-size:20px; }
   .head p { margin:4px 0 0; font-size:12px; color:#cfd9e8; }
@@ -80,7 +89,7 @@
   .gate .msg { min-height:18px; margin:10px 0 0; font-size:13px; color:#c62828; }
 
   @media (max-width:760px) {
-    .app, .timer { flex:1 1 100%; max-width:520px; }
+    .app, .side { flex:1 1 100%; max-width:520px; justify-content:flex-start; }
   }
   @media (max-width:420px) {
     .wrap { margin:10px; gap:12px; }
@@ -142,9 +151,23 @@
     </div>
   </div>
 
+  <div class="side">
+
+  <div class="card clock">
+    <div class="clockhead">
+      <span>現在時刻</span>
+      <div class="seg">
+        <button id="f24" onclick="setFmt(24)">24時間</button>
+        <button id="f12" onclick="setFmt(12)">12時間</button>
+      </div>
+    </div>
+    <div class="clockdate" id="clockDate"></div>
+    <div class="clocktime"><small id="ampm"></small><span id="hms"></span></div>
+  </div>
+
   <div class="card timer">
     <div class="head">
-      <h1>勉強タイマー</h1>
+      <h1>ポモドーロ</h1>
       <p>勉強と休憩をくり返します</p>
     </div>
     <div class="tbody">
@@ -161,6 +184,8 @@
       </div>
       <div class="count" id="pcount"></div>
     </div>
+  </div>
+
   </div>
 
 </div>
@@ -526,6 +551,37 @@ auth.onAuthStateChanged(function(user) {
 document.getElementById("pass").addEventListener("keydown", function(e) {
   if (e.key === "Enter" && !e.isComposing) login();
 });
+
+/* ---------- 現在時刻 ---------- */
+let fmt = 24;
+try { fmt = localStorage.getItem("clock-fmt") === "12" ? 12 : 24; } catch (e) {}
+
+function setFmt(n) {
+  fmt = n;
+  try { localStorage.setItem("clock-fmt", String(n)); } catch (e) {}
+  drawClock();
+}
+
+function drawClock() {
+  const d = new Date();
+  let h = d.getHours();
+  let ampm = "";
+  if (fmt === 12) {
+    ampm = h < 12 ? "午前" : "午後";
+    h = h % 12;
+    if (h === 0) h = 12;
+  }
+  document.getElementById("ampm").textContent = ampm;
+  document.getElementById("hms").textContent =
+    (fmt === 24 ? pad(h) : String(h)) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  document.getElementById("clockDate").textContent =
+    d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日(" + "日月火水木金土".charAt(d.getDay()) + ")";
+  document.getElementById("f24").className = fmt === 24 ? "on" : "";
+  document.getElementById("f12").className = fmt === 12 ? "on" : "";
+}
+
+setInterval(drawClock, 250);
+drawClock();
 
 /* ---------- 勉強タイマー ---------- */
 const PKEY = "pomo-v1";
