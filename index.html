@@ -15,11 +15,11 @@
   html, body { margin:0; }
   html { -webkit-text-size-adjust:100%; }
   body { min-height:100vh; min-height:100dvh; display:flex; justify-content:center; background:#eef2f7; font-family:"Hiragino Sans","Meiryo",sans-serif; color:#222; }
-  .wrap { display:flex; flex-wrap:wrap; gap:16px; justify-content:center; align-items:stretch; width:100%; max-width:900px; margin:16px; }
+  .wrap { display:flex; flex-wrap:wrap; gap:16px; justify-content:center; align-items:stretch; align-self:flex-start; width:100%; max-width:900px; margin:16px; }
   .card { background:#fff; border-radius:18px; box-shadow:0 6px 20px rgba(0,0,0,0.15); overflow:hidden; }
   .app { position:relative; display:flex; flex-direction:column; flex:1 1 400px; max-width:520px; }
-  .timer { display:flex; flex-direction:column; text-align:center; }
-  .side { display:flex; flex-direction:column; justify-content:space-between; gap:16px; flex:1 1 280px; max-width:340px; }
+  .timer { display:flex; flex-direction:column; flex:1 1 auto; text-align:center; }
+  .side { display:flex; flex-direction:column; justify-content:flex-start; gap:16px; flex:1 1 280px; max-width:340px; }
   .clock { padding:14px 18px 16px; text-align:center; }
   .clockhead { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#666; }
   .seg { display:flex; padding:2px; background:#f2f2f2; border-radius:8px; }
