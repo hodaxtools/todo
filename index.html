@@ -88,6 +88,28 @@
   .gate button { width:100%; padding:13px; font-size:16px; font-weight:bold; color:#fff; background:#000; border:none; border-radius:10px; cursor:pointer; }
   .gate .msg { min-height:18px; margin:10px 0 0; font-size:13px; color:#c62828; }
 
+  .sched { flex:1 1 100%; }
+  .sadd { display:flex; flex-wrap:wrap; gap:8px; padding:12px; border-bottom:1px solid #eee; }
+  .sadd .field { flex:1 1 110px; }
+  .sadd .st { flex:3 1 200px; }
+  .sbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px 0; }
+  .sseg { display:inline-flex; padding:3px; background:#f2f2f2; border-radius:10px; }
+  .sseg button { padding:6px 14px; font-size:13px; color:#555; background:none; border:none; border-radius:8px; cursor:pointer; }
+  .sseg button.on { color:#fff; background:#143563; font-weight:bold; }
+  .slink { margin-left:auto; background:none; border:none; color:#c62828; font-size:13px; text-decoration:underline; cursor:pointer; }
+  .sview { padding:14px 12px 6px; }
+  .sband { position:relative; margin-bottom:26px; }
+  .stick { position:absolute; top:0; bottom:-6px; border-left:1px solid #e3e8ef; }
+  .slabel { position:absolute; bottom:-24px; transform:translateX(-50%); font-size:11px; color:#888; }
+  .sb { position:absolute; height:32px; padding:0 8px; box-sizing:border-box; border-radius:8px; color:#fff; font-size:12px; line-height:32px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .donut { display:block; width:100%; max-width:320px; margin:0 auto; }
+  .slist { list-style:none; margin:0; padding:6px 12px 12px; }
+  .slist li { display:flex; align-items:center; gap:10px; padding:9px 4px; border-bottom:1px solid #f0f0f0; }
+  .sdot { flex:none; width:12px; height:12px; border-radius:50%; }
+  .stime { flex:none; font-size:13px; color:#666; font-variant-numeric:tabular-nums; }
+  .stxt { flex:1; min-width:0; word-break:break-word; }
+  @media (max-width:760px) { .sched { max-width:520px; } }
+
   @media (max-width:760px) {
     .app, .side { flex:1 1 100%; max-width:520px; justify-content:flex-start; }
   }
@@ -186,6 +208,26 @@
     </div>
   </div>
 
+  </div>
+
+  <div class="card sched">
+    <div class="head">
+      <h1>スケジュール</h1>
+      <p>開始・終了・やることを入れると、帯か円で見られます</p>
+    </div>
+    <div class="sadd">
+      <input id="sStart" class="field" type="text" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="開始 例 9:30">
+      <input id="sEnd" class="field" type="text" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="終了 例 10:45">
+      <input id="sText" class="field st" type="text" maxlength="40" placeholder="やること">
+      <button class="addbtn" onclick="addSched()">追加</button>
+    </div>
+    <div class="sbar">
+      <div class="sseg"><button id="vBand" onclick="setSchedView('band')">帯</button><button id="vCircle" onclick="setSchedView('circle')">円</button></div>
+      <div class="sseg" id="rangeSeg"><button id="rAuto" onclick="setSchedRange('auto')">予定の範囲</button><button id="rFull" onclick="setSchedRange('full')">24時間</button></div>
+      <button class="slink" onclick="clearSched()">全部消す</button>
+    </div>
+    <div id="schedView" class="sview"></div>
+    <ul id="schedList" class="slist"></ul>
   </div>
 
 </div>
@@ -540,8 +582,10 @@ auth.onAuthStateChanged(function(user) {
     wrap.style.display = "flex";
     document.getElementById("pass").value = "";
     startSync(user);
+    startSchedSync(user);
   } else {
     if (todoRef) { todoRef.off(); todoRef = null; }
+    stopSchedSync();
     synced = false;
     wrap.style.display = "none";
     gate.style.display = "block";
@@ -550,6 +594,315 @@ auth.onAuthStateChanged(function(user) {
 
 document.getElementById("pass").addEventListener("keydown", function(e) {
   if (e.key === "Enter" && !e.isComposing) login();
+});
+
+/* ---------- スケジュール ---------- */
+const SKEY = "sched-v1";
+const SCOLORS = ["#4f7cff", "#2fb67c", "#f2a33a", "#e5646e", "#9b6bd6", "#2bb3c0", "#d4799e", "#7a8b99"];
+let sched = [];
+let schedView = "band";
+let schedRange = "auto";
+let schedRef = null;
+let schedSynced = false;
+try {
+  schedView = localStorage.getItem("sched-view") === "circle" ? "circle" : "band";
+  schedRange = localStorage.getItem("sched-range") === "full" ? "full" : "auto";
+} catch (e) {}
+
+function esc(t) {
+  return String(t).replace(/[&<>"]/g, function(c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+  });
+}
+
+function toMin(t) {
+  const m = /^(\d{1,2})(?::(\d{2}))?$/.exec(String(t || ""));
+  if (!m) return null;
+  const h = +m[1];
+  const mi = m[2] === undefined ? 0 : +m[2];
+  if (mi > 59 || h > 24 || (h === 24 && mi > 0)) return null;
+  return h * 60 + mi;
+}
+
+function hhmm(min) {
+  min = ((min % 1440) + 1440) % 1440;
+  return pad(Math.floor(min / 60)) + ":" + pad(min % 60);
+}
+
+function fmtT(raw) {
+  const d = raw
+    .replace(/[０-９]/g, function(c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+    .replace(/[^0-9]/g, "")
+    .slice(0, 4);
+  let h = d.slice(0, 2);
+  let m = d.slice(2, 4);
+  if (d.length >= 2 && +d.charAt(0) > 2) { h = d.slice(0, 1); m = d.slice(1, 3); }
+  return m.length ? h + ":" + m : h;
+}
+
+function validSched(it) {
+  return it && toMin(it.start) !== null && toMin(it.end) !== null;
+}
+
+function loadSched() {
+  try {
+    const s = localStorage.getItem(SKEY);
+    sched = s ? JSON.parse(s) : [];
+  } catch (e) {
+    sched = [];
+  }
+  if (!Array.isArray(sched)) sched = [];
+  sched = sched.filter(validSched);
+}
+
+function saveSched() {
+  try { localStorage.setItem(SKEY, JSON.stringify(sched)); } catch (e) {}
+  if (schedRef && schedSynced) schedRef.set(sched).catch(function() {});
+}
+
+function addSched() {
+  const a = document.getElementById("sStart");
+  const b = document.getElementById("sEnd");
+  const t = document.getElementById("sText");
+  const s = toMin(a.value);
+  const e = toMin(b.value);
+  const text = t.value.trim();
+  if (s === null || s >= 1440) { alert("開始の時間の形が違います。例: 9:30"); a.focus(); return; }
+  if (e === null) { alert("終了の時間の形が違います。例: 10:45"); b.focus(); return; }
+  if (s === e % 1440) { alert("開始と終了が同じ時間です"); b.focus(); return; }
+  if (text === "") { t.focus(); return; }
+  sched.push({
+    id: Date.now() + "-" + Math.random().toString(36).slice(2),
+    start: hhmm(s),
+    end: hhmm(e),
+    text: text,
+    color: SCOLORS[sched.length % SCOLORS.length]
+  });
+  a.value = "";
+  b.value = "";
+  t.value = "";
+  saveSched();
+  renderSched();
+  a.focus();
+}
+
+function deleteSched(id) {
+  sched = sched.filter(function(x) { return x.id !== id; });
+  saveSched();
+  renderSched();
+}
+
+function clearSched() {
+  if (sched.length === 0) return;
+  if (!confirm("スケジュールを全部消します。ええですか?")) return;
+  sched = [];
+  saveSched();
+  renderSched();
+}
+
+function setSchedView(v) {
+  schedView = v;
+  try { localStorage.setItem("sched-view", v); } catch (e) {}
+  renderSched();
+}
+
+function setSchedRange(r) {
+  schedRange = r;
+  try { localStorage.setItem("sched-range", r); } catch (e) {}
+  renderSched();
+}
+
+function layoutSched() {
+  const items = sched.filter(validSched).map(function(it) {
+    const s = toMin(it.start) % 1440;
+    const e0 = toMin(it.end);
+    return { it: it, s: s, e: e0 > s ? e0 : e0 + 1440 };
+  }).sort(function(x, y) { return x.s - y.s || x.e - y.e; });
+  const ends = [];
+  items.forEach(function(x) {
+    let l = 0;
+    while (ends[l] !== undefined && ends[l] > x.s) l++;
+    x.lane = l;
+    ends[l] = x.e;
+  });
+  return { items: items, lanes: Math.max(1, ends.length) };
+}
+
+function renderBand(L, box) {
+  let a = 0;
+  let b = 1440;
+  if (schedRange === "auto") {
+    a = Math.floor(Math.min.apply(null, L.items.map(function(x) { return x.s; })) / 60) * 60;
+    b = Math.ceil(Math.max.apply(null, L.items.map(function(x) { return x.e; })) / 60) * 60;
+    if (b - a < 360) b = a + 360;
+  }
+  const span = b - a;
+  const step = span <= 480 ? 60 : (span <= 960 ? 120 : 180);
+  const wrap = document.createElement("div");
+  wrap.className = "sband";
+  wrap.style.height = (L.lanes * 38) + "px";
+  for (let t = a; t <= b; t += step) {
+    const left = ((t - a) / span * 100) + "%";
+    const tk = document.createElement("div");
+    tk.className = "stick";
+    tk.style.left = left;
+    wrap.appendChild(tk);
+    const lb = document.createElement("div");
+    lb.className = "slabel";
+    lb.style.left = left;
+    const hr = t / 60;
+    lb.textContent = hr > 24 ? hr - 24 : hr;
+    wrap.appendChild(lb);
+  }
+  L.items.forEach(function(x) {
+    const segs = (schedRange === "full" && x.e > 1440) ? [[x.s, 1440], [0, x.e - 1440]] : [[x.s, x.e]];
+    segs.forEach(function(g) {
+      const bar = document.createElement("div");
+      bar.className = "sb";
+      bar.style.left = ((g[0] - a) / span * 100) + "%";
+      bar.style.width = ((g[1] - g[0]) / span * 100) + "%";
+      bar.style.top = (x.lane * 38) + "px";
+      bar.style.background = x.it.color || "#4f7cff";
+      bar.textContent = x.it.text;
+      bar.title = hhmm(x.s) + "–" + hhmm(x.e) + " " + x.it.text;
+      wrap.appendChild(bar);
+    });
+  });
+  box.appendChild(wrap);
+}
+
+function renderCircle(L, box) {
+  const C = 140;
+  const R = 108;
+  const R0 = 52;
+  const th = (R - R0) / L.lanes;
+  const xy = function(r, ang) { return [C + r * Math.sin(ang), C - r * Math.cos(ang)]; };
+  const pt = function(r, ang) { const p = xy(r, ang); return p[0].toFixed(1) + " " + p[1].toFixed(1); };
+  let svg = '<svg class="donut" viewBox="0 0 280 280">';
+  svg += '<circle cx="140" cy="140" r="' + ((R + R0) / 2) + '" fill="none" stroke="#eef1f6" stroke-width="' + (R - R0) + '"/>';
+  for (let h = 0; h < 24; h += 3) {
+    const ang = h / 24 * 2 * Math.PI;
+    const p0 = xy(R0, ang);
+    const p1 = xy(R, ang);
+    const lp = xy(R + 15, ang);
+    svg += '<line x1="' + p0[0].toFixed(1) + '" y1="' + p0[1].toFixed(1) + '" x2="' + p1[0].toFixed(1) + '" y2="' + p1[1].toFixed(1) + '" stroke="#fff" stroke-width="1"/>';
+    svg += '<text x="' + lp[0].toFixed(1) + '" y="' + lp[1].toFixed(1) + '" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#888">' + h + '</text>';
+  }
+  L.items.forEach(function(x) {
+    const a0 = x.s / 1440 * 2 * Math.PI;
+    let a1 = x.e / 1440 * 2 * Math.PI;
+    if (a1 - a0 > 2 * Math.PI - 0.01) a1 = a0 + 2 * Math.PI - 0.01;
+    const ro = R - x.lane * th;
+    const ri = ro - th + 2;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const d = "M" + pt(ro, a0) + " A" + ro + " " + ro + " 0 " + large + " 1 " + pt(ro, a1) +
+      " L" + pt(ri, a1) + " A" + ri + " " + ri + " 0 " + large + " 0 " + pt(ri, a0) + " Z";
+    svg += '<path d="' + d + '" fill="' + esc(x.it.color || "#4f7cff") + '"><title>' + esc(hhmm(x.s) + "–" + hhmm(x.e) + " " + x.it.text) + '</title></path>';
+    if (a1 - a0 > 0.45 && th > 18) {
+      const tp = xy((ro + ri) / 2, (a0 + a1) / 2);
+      svg += '<text x="' + tp[0].toFixed(1) + '" y="' + tp[1].toFixed(1) + '" text-anchor="middle" dominant-baseline="central" font-size="10" fill="#fff">' + esc(x.it.text.slice(0, 4)) + '</text>';
+    }
+  });
+  svg += '<text x="140" y="140" text-anchor="middle" dominant-baseline="central" font-size="13" fill="#888">24時間</text></svg>';
+  box.innerHTML = svg;
+}
+
+function renderSched() {
+  sched = sched.filter(validSched);
+  const box = document.getElementById("schedView");
+  box.innerHTML = "";
+  const L = layoutSched();
+  if (L.items.length === 0) {
+    const e = document.createElement("div");
+    e.className = "empty";
+    e.textContent = "まだ予定がありません";
+    box.appendChild(e);
+  } else if (schedView === "circle") {
+    renderCircle(L, box);
+  } else {
+    renderBand(L, box);
+  }
+
+  document.getElementById("vBand").className = schedView === "band" ? "on" : "";
+  document.getElementById("vCircle").className = schedView === "circle" ? "on" : "";
+  document.getElementById("rAuto").className = schedRange === "auto" ? "on" : "";
+  document.getElementById("rFull").className = schedRange === "full" ? "on" : "";
+  document.getElementById("rangeSeg").style.display = schedView === "band" ? "inline-flex" : "none";
+
+  const ul = document.getElementById("schedList");
+  ul.innerHTML = "";
+  L.items.forEach(function(x) {
+    const li = document.createElement("li");
+    const dot = document.createElement("span");
+    dot.className = "sdot";
+    dot.style.background = x.it.color || "#4f7cff";
+    const tm = document.createElement("span");
+    tm.className = "stime";
+    tm.textContent = hhmm(x.s) + "–" + hhmm(x.e);
+    const tx = document.createElement("span");
+    tx.className = "stxt";
+    tx.textContent = x.it.text;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "del";
+    del.textContent = "×";
+    del.setAttribute("aria-label", "消す");
+    del.onclick = function() { deleteSched(x.it.id); };
+    li.appendChild(dot);
+    li.appendChild(tm);
+    li.appendChild(tx);
+    li.appendChild(del);
+    ul.appendChild(li);
+  });
+}
+
+function startSchedSync(user) {
+  if (schedRef) schedRef.off();
+  schedSynced = false;
+  schedRef = cloud.ref("users/" + user.uid + "/schedule");
+  schedRef.on("value", function(snap) {
+    const v = snap.val();
+    let remote = v ? (Array.isArray(v) ? v : Object.keys(v).map(function(k) { return v[k]; })) : [];
+    remote = remote.filter(validSched);
+    if (!schedSynced) {
+      schedSynced = true;
+      let merged = false;
+      try { merged = localStorage.getItem("sched-merged-v1") === "1"; } catch (e) {}
+      if (!merged) {
+        try { localStorage.setItem("sched-merged-v1", "1"); } catch (e) {}
+        if (remote.length === 0 && sched.length > 0) {
+          schedRef.set(sched).catch(function() {});
+          return;
+        }
+      }
+    }
+    sched = remote;
+    try { localStorage.setItem(SKEY, JSON.stringify(sched)); } catch (e) {}
+    renderSched();
+  }, function() {});
+}
+
+function stopSchedSync() {
+  if (schedRef) { schedRef.off(); schedRef = null; }
+  schedSynced = false;
+}
+
+["sStart", "sEnd"].forEach(function(id) {
+  document.getElementById(id).addEventListener("input", function() {
+    this.value = fmtT(this.value);
+  });
+});
+
+document.getElementById("sStart").addEventListener("keydown", function(e) {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); document.getElementById("sEnd").focus(); }
+});
+
+document.getElementById("sEnd").addEventListener("keydown", function(e) {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); document.getElementById("sText").focus(); }
+});
+
+document.getElementById("sText").addEventListener("keydown", function(e) {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addSched(); }
 });
 
 /* ---------- 現在時刻 ---------- */
@@ -717,6 +1070,8 @@ load();
 render();
 done = loadPomo();
 setupTimer();
+loadSched();
+renderSched();
 </script>
 
 </body>
